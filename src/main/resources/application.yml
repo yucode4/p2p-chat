@@ -1,0 +1,47 @@
+server:
+  port: ${SERVER_PORT:8080}
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+
+spring:
+  application:
+    name: p2p-chat
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/p2pchat}
+    username: ${DB_USERNAME:p2pchat}
+    password: ${DB_PASSWORD:p2pchat}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+p2p:
+  # Human-readable label shown to other peers; defaults to the owner's username. Not trusted for identity.
+  node-name: ${P2P_NODE_NAME:}
+  # URL other nodes use to reach this node. Defaults to http://localhost:<port>.
+  advertise-url: ${P2P_ADVERTISE_URL:}
+  # Comma-separated URLs of any existing nodes, used only to bootstrap discovery.
+  seeds: ${P2P_SEEDS:}
+  max-members: 50
+  gossip-interval: 10s
+  gossip-fanout: 3
+  descriptor-refresh: 1h
+  peer-expiry: 7d
+  delivery-poll-interval: 2s
+  retry-initial-backoff: 2s
+  retry-max-backoff: 5m
+  message-max-age: 24h
+  max-message-length: 2000
+  connect-timeout: 2s
+  read-timeout: 5s
+  session-ttl: 12h

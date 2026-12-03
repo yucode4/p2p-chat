@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P2P Chat</title>
+<style>
+  :root { --bg:#f6f7f9; --panel:#fff; --line:#dfe3e8; --text:#1c2733; --muted:#6b7785; --accent:#2f6fed; --mine:#e3edff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#14181d; --panel:#1c2229; --line:#2c343d; --text:#e6eaee; --muted:#93a0ad; --accent:#6c9bff; --mine:#243a63; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  button, input { font:inherit; color:inherit; }
+  input { padding:8px 10px; border:1px solid var(--line); border-radius:6px; background:var(--panel); width:100%; }
+  button { padding:8px 14px; border:0; border-radius:6px; background:var(--accent); color:#fff; cursor:pointer; }
+  button.plain { background:none; color:var(--accent); padding:4px 6px; }
+  .card { max-width:360px; margin:12vh auto; padding:24px; background:var(--panel); border:1px solid var(--line); border-radius:10px; display:grid; gap:12px; }
+  .error { color:#d9363e; min-height:1.3em; font-size:13px; }
+  .muted { color:var(--muted); font-size:13px; }
+  #app { display:grid; grid-template-columns:280px 1fr; height:100vh; }
+  aside { border-right:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; min-height:0; }
+  aside header, main header { padding:12px 14px; border-bottom:1px solid var(--line); }
+  #peers { overflow:auto; flex:1; }
+  .peer { padding:10px 14px; cursor:pointer; border-bottom:1px solid var(--line); }
+  .peer.active { background:var(--mine); }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--muted); margin-right:6px; }
+  .dot.ONLINE { background:#2fa860; }
+  .dot.OFFLINE { background:#d9363e; }
+  .id { font:12px ui-monospace, monospace; color:var(--muted); word-break:break-all; }
+  #add { padding:10px 14px; border-top:1px solid var(--line); display:flex; gap:6px; }
+  main { display:flex; flex-direction:column; min-width:0; min-height:0; }
+  #log { flex:1; overflow:auto; padding:14px; display:flex; flex-direction:column; gap:8px; }
+  .msg { max-width:70%; padding:8px 12px; border-radius:10px; background:var(--panel); border:1px solid var(--line); white-space:pre-wrap; overflow-wrap:anywhere; }
+  .msg.OUTBOUND { align-self:flex-end; background:var(--mine); }
+  .meta { font-size:11px; color:var(--muted); margin-top:3px; }
+  #compose { display:flex; gap:8px; padding:12px 14px; border-top:1px solid var(--line); }
+  [hidden] { display:none !important; }
+  @media (max-width:640px) { #app { grid-template-columns:1fr; grid-template-rows:40vh 60vh; } }
+</style>
+</head>
+<body>
+
+<form id="auth" class="card" hidden>
+  <strong id="authTitle">Sign in</strong>
+  <span class="muted" id="authHint"></span>
+  <input id="username" placeholder="Username" autocomplete="username" required>
+  <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+  <button type="submit" id="authButton">Sign in</button>
+  <span class="error" id="authError"></span>
+</form>
+
+<div id="app" hidden>
+  <aside>
+    <header>
+      <strong id="nodeName"></strong> <button class="plain" id="logout">Sign out</button>
+      <div class="id" id="nodeId"></div>
+    </header>
+    <div id="peers"></div>
+    <form id="add">
+      <input id="seed" placeholder="http://peer-host:8080" aria-label="Address of a node to connect to">
+      <button type="submit">Add</button>
+    </form>
+  </aside>
+  <main>
+    <header><strong id="peerTitle">Select a peer</strong></header>
+    <div id="log"></div>
+    <form id="compose" hidden>
+      <input id="text" placeholder="Message" maxlength="2000" autocomplete="off" aria-label="Message">
+      <button type="submit">Send</button>
+    </form>
+  </main>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let token = sessionStorage.getItem('token');
+let registered = true, activePeer = null, timer = null;
+
+async function api(method, path, body) {
+  const headers = {};
+  if (body) headers['Content-Type'] = 'application/json';
+  if (token) headers['Authorization'] = 'Bearer ' + token;
+  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  if (res.status === 401 && token) { signedOut(); throw new Error('Session expired'); }
+  const data = res.status === 204 ? null : await res.json().catch(() => null);
+  if (!res.ok) throw new Error((data && (data.error || data.detail)) || 'Request failed');
+  return data;
+}
+
+function signedOut() {
+  token = null; sessionStorage.removeItem('token'); clearInterval(timer);
+  $('app').hidden = true; showAuth();
+}
+
+async function showAuth() {
+  registered = (await api('GET', '/api/auth/status')).registered;
+  $('authTitle').textContent = registered ? 'Sign in' : 'Set up this node';
+  $('authHint').textContent = registered ? '' : 'Create the account that owns this node. Password: at least 8 characters.';
+  $('authButton').textContent = registered ? 'Sign in' : 'Create account';
+  $('auth').hidden = false;
+}
+
+$('auth').addEventListener('submit', async e => {
+  e.preventDefault();
+  const creds = { username: $('username').value, password: $('password').value };
+  try {
+    if (!registered) await api('POST', '/api/auth/register', creds);
+    token = (await api('POST', '/api/auth/login', creds)).token;
+    sessionStorage.setItem('token', token);
+    $('password').value = ''; $('authError').textContent = ''; $('auth').hidden = true;
+    start();
+  } catch (err) { $('authError').textContent = err.message; }
+});
+
+$('logout').addEventListener('click', async () => { try { await api('POST', '/api/auth/logout'); } catch (e) {} signedOut(); });
+
+$('add').addEventListener('submit', async e => {
+  e.preventDefault();
+  try { await api('POST', '/api/peers', { address: $('seed').value }); $('seed').value = ''; refresh(); }
+  catch (err) { alert(err.message); }
+});
+
+$('compose').addEventListener('submit', async e => {
+  e.preventDefault();
+  const body = $('text').value.trim();
+  if (!body || !activePeer) return;
+  try { await api('POST', '/api/messages', { recipientId: activePeer.nodeId, body }); $('text').value = ''; refresh(); }
+  catch (err) { alert(err.message); }
+});
+
+async function start() {
+  const node = await api('GET', '/api/node');
+  $('nodeName').textContent = node.displayName;
+  $('nodeId').textContent = node.nodeId;
+  $('app').hidden = false;
+  refresh();
+  timer = setInterval(refresh, 2000);
+}
+
+// All remote text is inserted with textContent, never as HTML.
+function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+
+async function refresh() {
+  try {
+    const peers = await api('GET', '/api/peers');
+    const list = $('peers'); list.replaceChildren();
+    if (!peers.length) list.append(el('div', 'peer muted', 'No peers yet. Add the address of any node below.'));
+    for (const p of peers) {
+      const row = el('div', 'peer' + (activePeer && activePeer.nodeId === p.nodeId ? ' active' : ''));
+      const name = el('div'); name.append(el('span', 'dot ' + p.status), document.createTextNode(p.displayName));
+      row.append(name, el('div', 'id', p.nodeId));
+      row.addEventListener('click', () => { activePeer = p; $('peerTitle').textContent = p.displayName; $('compose').hidden = false; refresh(); });
+      list.append(row);
+    }
+    if (activePeer) {
+      const msgs = await api('GET', '/api/messages?peerId=' + encodeURIComponent(activePeer.nodeId));
+      const log = $('log'), atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+      log.replaceChildren();
+      for (const m of msgs) {
+        const box = el('div', 'msg ' + m.direction, m.body);
+        const status = m.direction === 'OUTBOUND' ? ' · ' + m.status.toLowerCase() : '';
+        box.append(el('div', 'meta', new Date(m.sentAt).toLocaleString() + status));
+        log.append(box);
+      }
+      if (atBottom) log.scrollTop = log.scrollHeight;
+    }
+  } catch (e) { /* transient; next poll retries */ }
+}
+
+token ? start().catch(signedOut) : showAuth();
+</script>
+</body>
+</html>

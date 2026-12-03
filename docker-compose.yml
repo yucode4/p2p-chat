@@ -1,0 +1,48 @@
+# One self-hosted node with its own private PostgreSQL database.
+#   docker compose up --build -d          -> http://localhost:8080
+#
+# Works out of the box with the defaults below. To change them, copy .env.example to .env.
+# Other participants run their own copy of this stack; see README.md ("Joining other nodes").
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: p2pchat
+      POSTGRES_USER: p2pchat
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-local-dev-only}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U p2pchat -d p2pchat"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  node:
+    build: .
+    image: p2p-chat:local
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/p2pchat
+      DB_USERNAME: p2pchat
+      DB_PASSWORD: ${DB_PASSWORD:-local-dev-only}
+      # Label other participants see; empty means "use the account's username".
+      P2P_NODE_NAME: ${P2P_NODE_NAME:-}
+      # URL at which OTHER nodes reach this node. The default only works for nodes running in
+      # Docker on this same machine; set it to your real host name or IP for anything else.
+      P2P_ADVERTISE_URL: ${P2P_ADVERTISE_URL:-http://host.docker.internal:${NODE_PORT:-8080}}
+      # First contacts. By default the node looks for other nodes on this machine on ports
+      # 8080-8089 (where start.sh puts them), so local nodes find each other with no setup.
+      # Unused ports are simply skipped. For nodes on other machines, list their URLs here.
+      P2P_SEEDS: ${P2P_SEEDS:-http://host.docker.internal:8080,http://host.docker.internal:8081,http://host.docker.internal:8082,http://host.docker.internal:8083,http://host.docker.internal:8084,http://host.docker.internal:8085,http://host.docker.internal:8086,http://host.docker.internal:8087,http://host.docker.internal:8088,http://host.docker.internal:8089}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${NODE_PORT:-8080}:8080"
+    restart: unless-stopped
+
+volumes:
+  db-data:
